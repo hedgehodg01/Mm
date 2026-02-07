@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Minecraft Clone Fix</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px; color: white;
+            transform: translate(-50%, -50%); font-size: 24px;
+            user-select: none; pointer-events: none;
+        }
+        #ui {
+            position: absolute; bottom: 20px; left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.5); padding: 10px; color: white;
+            border-radius: 5px; font-family: Arial, sans-serif;
+        }
+    </style>
+</head>
+<body>
+
+<div id="crosshair">+</div>
+<div id="ui">ЛКМ: Разрушить | ПКМ: Поставить | WASD: Ходить | Клик по экрану: Начать</div>
+
+<script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // Свет
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    directionalLight.position.set(10, 20, 10);
+    scene.add(directionalLight);
+
+    // Материалы
+    const loader = new THREE.TextureLoader();
+    // Используем цвета, чтобы не зависеть от внешних картинок
+    const grassMat = new THREE.MeshLambertMaterial({ color: 0x567d46 });
+    const dirtMat = new THREE.MeshLambertMaterial({ color: 0x8B4513 });
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+    // Хранилище блоков для Raycaster
+    let blocks = [];
+
+    // Генерация пола 20x20
+    for(let x = -10; x < 10; x++) {
+        for(let z = -10; z < 10; z++) {
+            const cube = new THREE.Mesh(boxGeo, grassMat);
+            cube.position.set(x, 0, z);
+            scene.add(cube);
+            blocks.push(cube);
+        }
+    }
+
+    // Управление
+    let moveFwd = false, moveBkwd = false, moveL = false, moveR = false;
+    const velocity = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+
+    document.addEventListener('keydown', (e) => {
+        if(e.code === 'KeyW') moveFwd = true;
+        if(e.code === 'KeyS') moveBkwd = true;
+        if(e.code === 'KeyA') moveL = true;
+        if(e.code === 'KeyD') moveR = true;
+    });
+    document.addEventListener('keyup', (e) => {
+        if(e.code === 'KeyW') moveFwd = false;
+        if(e.code === 'KeyS') moveBkwd = false;
+        if(e.code === 'KeyA') moveL = false;
+        if(e.code === 'KeyD') moveR = false;
+    });
+
+    // Мышь
+    renderer.domElement.addEventListener('click', () => {
+        renderer.domElement.requestPointerLock();
+    });
+
+    document.addEventListener('mousemove', (e) => {
+        if (document.pointerLockElement === renderer.domElement) {
+            camera.rotation.y -= e.movementX * 0.002;
+            camera.rotation.x -= e.movementY * 0.002;
+            camera.rotation.x = Math.max(-Math.PI/2, Math.PI/2, camera.rotation.x);
+            camera.rotation.x = Math.min(Math.PI/2.1, Math.max(-Math.PI/2.1, camera.rotation.x));
+        }
+    });
+
+    // Логика клика (ЛКМ / ПКМ)
+    const raycaster = new THREE.Raycaster();
+    const mouseCenter = new THREE.Vector2(0, 0);
+
+    window.addEventListener('mousedown', (e) => {
+        if (document.pointerLockElement !== renderer.domElement) return;
+
+        raycaster.setFromCamera(mouseCenter, camera);
+        // Ограничиваем дистанцию взаимодействия (5 блоков)
+        raycaster.far = 5;
+        const intersects = raycaster.intersectObjects(blocks);
+
+        if (intersects.length > 0) {
+            const target = intersects[0];
+
+            if (e.button === 0) { // ЛКМ - Удалить
+                scene.remove(target.object);
+                blocks = blocks.filter(b => b.uuid !== target.object.uuid);
+            }
+            else if (e.button === 2) { // ПКМ - Поставить
+                const newBlock = new THREE.Mesh(boxGeo, dirtMat);
+                // Ставим блок со стороны «нормали» (грани) по которой кликнули
+                newBlock.position.copy(target.object.position).add(target.face.normal);
+                scene.add(newBlock);
+                blocks.push(newBlock);
+            }
+        }
+    });
+
+    window.oncontextmenu = (e) => e.preventDefault();
+
+    camera.position.y = 2;
+    camera.position.z = 5;
+
+    // Цикл анимации
+    function update() {
+        requestAnimationFrame(update);
+
+        if (document.pointerLockElement === renderer.domElement) {
+            const delta = 0.1;
+            velocity.x -= velocity.x * 10.0 * delta;
+            velocity.z -= velocity.z * 10.0 * delta;
+
+            direction.z = Number(moveFwd) - Number(moveBkwd);
+            direction.x = Number(moveR) - Number(moveL);
+            direction.normalize();
+
+            if (moveFwd || moveBkwd) velocity.z -= direction.z * 40.0 * delta;
+            if (moveL || moveR) velocity.x -= direction.x * 40.0 * delta;
+
+            camera.translateX(-velocity.x * delta);
+            camera.translateZ(velocity.z * delta);
+            camera.position.y = 2; // Фиксированная высота (без падения в бездну)
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    update();
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+</script>
+</body>
+</html>
